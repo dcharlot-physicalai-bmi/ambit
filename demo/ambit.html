@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>VLI — built to interact</title>
+<style>
+  :root{ --bg:#0b1024; --panel:rgba(12,18,38,.82); --edge:rgba(207,170,91,.26); --ink:#eef1f8; --dim:#8aa0bd; --gold:#cfaa5b;
+    --people:#9fc0ff; --object:#e3c77e; --surface:#46e0c0; --force:#ff9e6e; --agent:#c9b3ff; --signal:#6ee0ff; --material:#7be0a0;
+    --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace; --sans:"Inter",system-ui,sans-serif; }
+  *{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);overflow:hidden}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .hud{position:absolute;pointer-events:none;z-index:5}
+  .top{top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;padding:16px 18px;gap:16px}
+  .eyebrow{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);font-weight:600;margin:0 0 3px}
+  h1{margin:0;font-size:17px;font-weight:600}
+  .top p{margin:4px 0 0;font-size:12.5px;color:var(--dim);max-width:44ch;line-height:1.45}
+  .stats{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+  .stat{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:9px 13px;min-width:128px;backdrop-filter:blur(9px)}
+  .stat .k{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .stat .v{font-family:var(--mono);font-size:16px;font-weight:600;margin-top:2px}
+  .legend{position:absolute;left:18px;bottom:16px;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:11px 13px;backdrop-filter:blur(10px);z-index:5;max-width:260px}
+  .legend .row{display:flex;flex-wrap:wrap;gap:8px 12px}
+  .legend .li{display:flex;align-items:center;gap:6px;font-size:11px}
+  .legend .d{width:9px;height:9px;border-radius:50%;flex:none}
+  .legend .cap{margin-top:9px;padding-top:8px;border-top:1px solid var(--edge);font-family:var(--mono);font-size:10px;color:var(--dim);line-height:1.6}
+  .legend .cap b{color:var(--gold)}
+  #s-sub{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);font-family:var(--mono);font-size:11px;color:var(--dim);text-align:center;max-width:86%;z-index:5;pointer-events:none}
+  #s-sub b{color:var(--gold)}
+  @media(max-width:760px){ .top p{display:none} .legend{display:none} }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud top">
+  <div>
+    <p class="eyebrow">VLI · Ambit</p>
+    <h1>Built to interact, not to obey</h1>
+    <p>A system with agency must interact with the world — everything in it. Make interaction the objective, and the repertoire to act in any situation comes with it.</p>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="k">Interaction coverage</div><div class="v" id="s-cov">—</div></div>
+    <div class="stat"><div class="k">Ready for the unseen</div><div class="v" id="s-cap">—</div></div>
+  </div>
+</div>
+<div class="hud legend">
+  <div class="row">
+    <div class="li"><span class="d" style="background:var(--people)"></span>People</div>
+    <div class="li"><span class="d" style="background:var(--object)"></span>Objects</div>
+    <div class="li"><span class="d" style="background:var(--surface)"></span>Surfaces</div>
+    <div class="li"><span class="d" style="background:var(--force)"></span>Forces</div>
+    <div class="li"><span class="d" style="background:var(--agent)"></span>Other agents</div>
+    <div class="li"><span class="d" style="background:var(--signal)"></span>Signals</div>
+    <div class="li"><span class="d" style="background:var(--material)"></span>Materials</div>
+  </div>
+  <div class="cap"><b>Orders</b> touch a sliver of the world. <b>Interaction</b> reaches all of it — that breadth is the capability.</div>
+</div>
+<div id="s-sub" class="hud"></div>
+<script>
+(function(){
+  const cv=document.getElementById('c'), x=cv.getContext('2d'); let W,H,DPR=Math.min(devicePixelRatio||1,2);
+  function size(){ W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';x.setTransform(DPR,0,0,DPR,0,0); } size(); addEventListener('resize',size);
+  const CATS=[
+    ['people','#9fc0ff'],['object','#e3c77e'],['surface','#46e0c0'],['force','#ff9e6e'],
+    ['agent','#c9b3ff'],['signal','#6ee0ff'],['material','#7be0a0']
+  ];
+  // a world of things the agent can engage. The two marked `order` are "the orders it was given".
+  const N=14;
+  let nodes=[];
+  function build(){ nodes=[]; for(let i=0;i<N;i++){ const c=CATS[i%CATS.length];
+    nodes.push({ cat:c[0], col:c[1], ang:(i/N)*Math.PI*2 - Math.PI/2, engaged:0, order:(i===2||i===9) }); } }
+  build();
+  let last=performance.now(), tG=0, engageT=0, nextIdx=0, receipt=null, holdT=0, phase='filling';
+  let seed=7; function rnd(){ seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x7fffffff; }
+
+  function area(){ const TOP=120, BOT=46; const cx=W/2, cy=TOP+(H-TOP-BOT)/2;
+    const rad=Math.min(W*0.34, (H-TOP-BOT)*0.42, 260); return {cx,cy,rad,TOP,BOT}; }
+
+  function frame(now){ requestAnimationFrame(frame); let dt=(now-last)/1000; last=now; if(dt>0.05)dt=0.05; tG+=dt;
+    const a=area(); x.clearRect(0,0,W,H);
+    const cx=a.cx, cy=a.cy, R=a.rad;
+
+    // ----- engage the next world-thing on a cadence -----
+    if(phase==='filling'){ engageT+=dt;
+      if(engageT>0.42){ engageT=0;
+        // find next unengaged
+        let idx=-1; for(let k=0;k<N;k++){ const j=(nextIdx+k)%N; if(nodes[j].engaged<1){ idx=j; break; } }
+        if(idx>=0){ nodes[idx].engaging=1; nodes[idx].t=0; nextIdx=(idx+1)%N;
+          const uj=[0.04,2.1,0.0006][idx%3]; const vc=['L0','L1','L0'][idx%3];
+          receipt={node:idx, uj, vc, t:0}; }
+        else { phase='hold'; holdT=0; }
+      }
+    } else { holdT+=dt; if(holdT>2.6){ // reset: the world keeps changing — re-open a few "unseen" things
+        const reopen=2+Math.floor(rnd()*2); let done=0;
+        for(let k=0;k<N && done<reopen;k++){ const j=Math.floor(rnd()*N); if(nodes[j].engaged>=1){ nodes[j].engaged=0; nodes[j].engaging=0; done++; } }
+        phase='filling'; nextIdx=0;
+      } }
+
+    // animate engaging → engaged
+    for(const n of nodes){ if(n.engaging){ n.t+=dt; n.engaged=Math.min(1,n.t/0.5); if(n.t>=0.5){ n.engaging=0; n.engaged=1; } } }
+
+    const engaged=nodes.filter(n=>n.engaged>=1).length;
+    const cov=engaged/N;
+    // capability: breadth compounds — readiness for unseen situations rises a touch faster than raw coverage
+    const cap=Math.min(1, cov*cov*0.5 + cov*0.5);
+
+    // ----- draw spokes + nodes -----
+    for(const n of nodes){ const nx=cx+Math.cos(n.ang)*R, ny=cy+Math.sin(n.ang)*R;
+      // spoke
+      const e=n.engaged;
+      x.strokeStyle = e>0 ? n.col+ (e>=1?'aa':'66') : 'rgba(124,136,176,0.10)';
+      x.lineWidth = e>0? 1.6 : 1; x.beginPath(); x.moveTo(cx,cy); x.lineTo(nx,ny); x.stroke();
+      // node
+      const r = e>=1?7: e>0?5:4.5;
+      if(e>=1){ x.beginPath(); x.arc(nx,ny,r+5,0,6.28); x.fillStyle=n.col+'22'; x.fill(); }
+      x.beginPath(); x.arc(nx,ny,r,0,6.28); x.fillStyle = e>0? n.col : '#2a3550';
+      if(e>=1){ x.shadowColor=n.col; x.shadowBlur=10; } x.fill(); x.shadowBlur=0;
+      if(e<1){ x.strokeStyle=n.col+'55'; x.lineWidth=1.2; x.beginPath(); x.arc(nx,ny,r,0,6.28); x.stroke(); }
+    }
+
+    // ----- the "orders" sliver: only the given tasks, drawn as a narrow highlighted wedge -----
+    const ords=nodes.filter(n=>n.order);
+    x.strokeStyle='rgba(255,255,255,0.5)'; x.setLineDash([3,4]); x.lineWidth=1.4;
+    for(const n of ords){ const nx=cx+Math.cos(n.ang)*R, ny=cy+Math.sin(n.ang)*R; x.beginPath(); x.moveTo(cx,cy); x.lineTo(nx,ny); x.stroke(); }
+    x.setLineDash([]);
+    // orders label near first order node
+    if(ords[0]){ const n=ords[0]; const nx=cx+Math.cos(n.ang)*R*0.5, ny=cy+Math.sin(n.ang)*R*0.5;
+      x.fillStyle='rgba(230,236,250,0.65)'; x.font='9px '+getComputedStyle(document.body).fontFamily; x.textAlign='center'; x.textBaseline='alphabetic';
+      x.fillText('orders · '+ords.length+' of '+N, nx, ny-6); }
+
+    // ----- the agent (center) -----
+    const pulse=1+0.06*Math.sin(tG*3);
+    x.beginPath(); x.arc(cx,cy,15*pulse,0,6.28); x.fillStyle='rgba(207,170,91,0.12)'; x.fill();
+    x.beginPath(); x.arc(cx,cy,10,0,6.28); x.fillStyle='#cfaa5b'; x.shadowColor='#cfaa5b'; x.shadowBlur=16; x.fill(); x.shadowBlur=0;
+    x.fillStyle='#0b1024'; x.font='600 10px '+getComputedStyle(document.body).fontFamily; x.textAlign='center'; x.textBaseline='middle'; x.fillText('AGENT', cx, cy);
+
+    // active interaction pulse to the node being engaged
+    if(receipt!=null){ receipt.t+=dt; const n=nodes[receipt.node]; if(n){ const nx=cx+Math.cos(n.ang)*R, ny=cy+Math.sin(n.ang)*R;
+      const k=Math.min(1,receipt.t/0.5); const px=cx+(nx-cx)*ease(k), py=cy+(ny-cy)*ease(k);
+      x.beginPath(); x.arc(px,py,3.2,0,6.28); x.fillStyle=n.col; x.fill();
+      // receipt chip
+      if(receipt.t<0.9){ x.fillStyle=n.col; x.font='9px '+getComputedStyle(document.body).fontFamily; x.textAlign='center'; x.textBaseline='alphabetic';
+        x.globalAlpha=Math.max(0,1-receipt.t); x.fillText(receipt.vc+' · '+fmtJ(receipt.uj), nx, ny+18); x.globalAlpha=1; } } }
+
+    // ----- coverage → capability bars (bottom-left-ish, above legend area on desktop; centered band) -----
+    document.getElementById('s-cov').innerHTML='<span style="color:#46e0c0">'+Math.round(cov*100)+'%</span> · '+engaged+'/'+N;
+    document.getElementById('s-cap').innerHTML='<span style="color:#cfaa5b">'+Math.round(cap*100)+'%</span>';
+    document.getElementById('s-sub').innerHTML='Interaction is the objective, not the order. The more of the world the agent engages, the more situations it is ready for — <b>including ones it was never given</b>.';
+  }
+  function ease(k){ return k<0.5? 2*k*k : 1-Math.pow(-2*k+2,2)/2; }
+  function fmtJ(u){ if(u<0.001) return (u*1e6).toFixed(1)+' pJ'; if(u<1) return (u*1e3).toFixed(0)+' nJ'; return u.toFixed(1)+' µJ'; }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
